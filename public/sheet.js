@@ -119,6 +119,12 @@ export function toMoney(v) {
   const m = v.toLowerCase().replace(/₹|rs\.?|inr|,|\/-|\s/g, "").match(/^(\d+(?:\.\d+)?)(k|l|lakhs?|lacs?|cr|crores?)?$/);
   return m ? Math.round(+m[1] * (!m[2] ? 1 : m[2] === "k" ? 1e3 : m[2][0] === "l" ? 1e5 : 1e7)) : null;
 }
+// The cluster whose name or keywords appear in this text. The longest match wins, so "machine learning" beats "machine".
+export function guessCluster(text, clusters = []) {
+  const t = " " + String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " "; let best = null, size = 0;
+  for (const c of clusters) for (const k of [c.name, ...c.keywords.split(",")]) { const w = k.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); if (w.length > size && t.includes(` ${w} `)) { best = c.id; size = w.length; } }
+  return best;
+}
 export const phoneKey = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
 
 // Turns sheet rows into clients ready to send. Each result has a status: ok, skip (already there) or error.
@@ -145,6 +151,7 @@ export function prepare({ rows, at, map, date1904 }, S, def) {
       if (date === null) bad(`Date "${g("next_date")}" is not clear. Use DD/MM/YYYY`);
       res.deal = { title: (g("title") || (g("solution") ? g("solution") + " requirement" : g("need").split("\n")[0].slice(0, 80) || "New requirement")).slice(0, 160), need: g("need"), solution: g("solution"), value, stage, owner_id: owner?.id, next_action: g("next_action") || def.next_action, next_date: date || def.next_date, ...(stage === "Lost" ? { lost_reason: "Not recorded" } : {}) };
     }
+    if (S.clusters) company.cluster_id = guessCluster([company.industry, company.name, res.deal?.need].join(" "), S.clusters) ?? (Number(def.cluster_id) || null);
     if (res.status === "error") return;
     const n = company.name.toLowerCase(), p = phoneKey(company.phone);
     if (names.has(n)) { res.status = "skip"; res.why = names.get(n) === 1 ? "Already in Clients" : "Repeated in this file"; }

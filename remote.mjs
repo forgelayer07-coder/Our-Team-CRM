@@ -1,6 +1,7 @@
 // Free online database (Turso), over its documented HTTP API. No packages.
 // The server works on a fast in-memory copy. A change counts as saved only after Turso has committed it.
-export const TABLES = ["users", "sessions", "companies", "deals", "activities", "projects", "tasks"];
+export const TABLES = ["users", "sessions", "companies", "deals", "activities", "projects", "tasks",
+  "roles", "clusters", "milestones", "comments", "invoices", "payments", "settings", "audit", "notifications"];
 export class Conflict extends Error {}
 
 const encode = (v) => v === null || v === undefined ? { type: "null" }
@@ -29,8 +30,15 @@ export function connect(url, token) {
   const check = (results) => { const bad = results.find((x) => x.error); if (bad) throw new Error(bad.error); return results; };
 
   return {
-    async init(schema) {
+    async init(schema, columns = []) {
       check((await send([...schema.map((s) => [s]), ["CREATE TABLE IF NOT EXISTS crm_version(id INTEGER PRIMARY KEY, v INTEGER NOT NULL)"], ["INSERT OR IGNORE INTO crm_version VALUES(1,0)"]], null, true)).results);
+      // Add the columns an older database does not have yet. Nothing is removed or rewritten.
+      if (!columns.length) return;
+      const has = (await send(columns.map(([t, c]) => [`SELECT ${c} FROM ${t} LIMIT 1`]), null, true)).results;
+      const missing = columns.filter((_, i) => { if (has[i].error && !/no such column/i.test(has[i].error)) throw new Error(has[i].error); return has[i].error; });
+      if (!missing.length) return;
+      const bad = (await send(missing.map(([t, c, type]) => [`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`]), null, true)).results.find((x) => x.error && !/duplicate column/i.test(x.error));
+      if (bad) throw new Error(bad.error);
     },
     // Read everything as one consistent snapshot.
     async pull() {

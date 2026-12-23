@@ -1,0 +1,50 @@
+// Reports, worked out from the deals, projects and tasks this person may see.
+import { donut, funnel, line, trend } from "/charts.js";
+import * as C from "/core.js";
+import { previewBtn } from "/sales.js";
+const { blank, box, by, clusterOf, cname, compact, esc, face, filters, head, icon, inCluster, iso, isOpen, kpi, many, mine, screens, SOLUTIONS, SOURCES, tabs, today, ui } = C;
+
+const delta = (now, before, days) => { if (!days) return "All time"; if (!before) return now ? "None in the period before" : `Last ${days} days`; const p = Math.round(((now - before) / before) * 100); return `<i class="${p > 0 ? "up" : p < 0 ? "dn" : ""}">${p > 0 ? "↑" : p < 0 ? "↓" : ""} ${Math.abs(p)}%</i> vs previous ${days} days`; };
+// What the history says about each deal: how far it got, and when it was won or lost.
+function journeys() {
+  const { S } = C;
+  const m = new Map(S.deals.map((d) => [d.id, { d, reach: 0, from: 0, end: null }]));
+  for (let i = S.activities.length - 1; i >= 0; i--) { // oldest first
+    const a = S.activities[i], j = a.type === "System" && m.get(a.deal_id); if (!j) continue;
+    const made = a.text.match(/^Deal created at (\w+)/), mv = a.text.match(/^(\w+) → (\w+)/), to = made?.[1] || mv?.[2], k = S.stages.indexOf(to);
+    if (k >= 0 && k < 6) { j.reach = Math.max(j.reach, k); j.from = k; j.end = null; }
+    if (k >= 6) j.end = a.created_at;
+  }
+  for (const j of m.values()) { if (j.d.stage === "Won") j.reach = 6; if (!isOpen(j.d) && !j.end) j.end = j.d.updated_at; }
+  return [...m.values()];
+}
+
+screens.Reports = () => {
+  const { S } = C, { period, who } = ui;
+  if (!S.deals.length) return head("Reports", "") + `<div class="panel">${blank("Reports", "Reports start with your first deal", "You will see conversion between stages, value won over time, where clients come from and how each member is doing.", previewBtn())}</div>`;
+  const days = Number(period), ms = days * 864e5, now = Date.now(), within = (t, back = 0) => !days ? !back : now - new Date(t) < ms * (back + 1) && now - new Date(t) >= ms * back;
+  const all = journeys().filter((j) => mine(j.d)), made = (b) => all.filter((j) => within(j.d.created_at, b)), ended = (b, s) => all.filter((j) => j.d.stage === s && within(j.end, b)), val = (l) => l.reduce((n, j) => n + j.d.value, 0);
+  const cur = made(0), won = ended(0, "Won"), lost = ended(0, "Lost"), wonB = ended(1, "Won"), lostB = ended(1, "Lost"), rate = (w, l) => (w.length + l.length ? (w.length / (w.length + l.length)) * 100 : null), r = rate(won, lost), rb = days ? rate(wonB, lostB) : null;
+  const spent = won.map((j) => (new Date(j.end) - new Date(j.d.created_at)) / 864e5), avg = spent.length ? Math.round(spent.reduce((a, b) => a + b, 0) / spent.length) : null, projects = S.projects.filter((p) => !p.limited && mine(p)), open = all.filter((j) => isOpen(j.d));
+  // funnel: deals created in the period, by the furthest step they reached
+  const steps = [...S.stages.slice(0, 6), "Won"], reached = steps.map((_, i) => cur.filter((j) => j.reach >= i).length);
+  const cells = steps.map((s, i) => { const here = cur.filter((j) => j.d.stage === s), pct = i && reached[i - 1] ? Math.round((reached[i] / reached[i - 1]) * 100) : null; return `<button type="button" data-act="step" data-id="${s}"><span>${s}</span><b>${reached[i]}</b><small>${i ? (pct === null ? "No deals before" : `${pct}% of ${steps[i - 1]}`) : "Entered pipeline"}</small><small class="now">${s === "Won" ? compact(val(here)) : `${here.length} here now`}</small></button>`; }).join("");
+  const nLost = cur.filter((j) => j.d.stage === "Lost"), flowBit = (name, n, note) => `<button type="button" data-act="step" data-id="${name}"><span>${name}</span><b>${n}</b><small>${note}</small></button>`;
+  const P = Object.fromEntries(Object.entries(C.PROJECT_STEPS).map(([k, f]) => [k, projects.filter(f)])), amt = (l) => compact(l.reduce((n, p) => n + p.amount, 0));
+  // trend buckets: days, weeks or months
+  const unit = days === 30 ? 1 : days === 90 ? 7 : 0, n = unit ? Math.ceil(days / unit) : 12, buckets = [...Array(n)].map((_, i) => { if (unit) { const e = new Date(now - (n - 1 - i) * unit * 864e5), b = new Date(e - (unit - 1) * 864e5); return { l: b.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), a: iso(b), z: iso(e) }; } const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - n + 1 + i); return { l: d.toLocaleDateString("en-IN", { month: "short" }), a: iso(d), z: iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; });
+  const inB = (t, b) => { const x = iso(new Date(t)); return x >= b.a && x <= b.z; }, rows = buckets.map((b) => [b.l, val(all.filter((j) => inB(j.d.created_at, b))), val(all.filter((j) => j.d.stage === "Won" && inB(j.end, b)))]);
+  const team = S.users.filter((u) => (u.active || all.some((j) => j.d.owner_id === u.id)) && (!who || u.id === Number(who))).map((u) => { const m = (l) => l.filter((j) => j.d.owner_id === u.id), w = m(won), o = m(open); return { u, o, w, r: rate(w, m(lost)), late: o.filter((j) => j.d.next_date < today()).length + S.tasks.filter((t) => !t.done && t.owner_id === u.id && inCluster(t) && t.due && t.due < today()).length }; }).sort((a, b) => val(b.w) - val(a.w));
+  const why = Object.entries(lost.reduce((m, j) => { const k = j.d.lost_reason || "Not recorded"; m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5), owed = projects.filter((p) => p.amount > p.received).sort((a, b) => b.amount - b.received - a.amount + a.received).slice(0, 6);
+  const perCluster = [...S.clusters.map((c) => [c.id, c.name]), [null, "No cluster"]].map(([id, name]) => { const f = (l) => l.filter((j) => (clusterOf(j.d) || null) === id), w = f(won), o = f(open), pr = projects.filter((p) => (clusterOf(p) || null) === id); return { id, name, o, w, r: rate(w, f(lost)), fresh: f(cur).length, live: pr.filter(C.active).length, owed: pr.reduce((n, p) => n + Math.max(0, p.amount - p.received), 0) }; }).filter((x) => x.fresh || x.o.length || x.w.length || x.live).sort((a, b) => val(b.w) - val(a.w) || val(b.o) - val(a.o));
+  const clusterBox = perCluster.length ? box("Clusters", "How each sector is doing", C.table(["Cluster", "#New deals", "#Open value", "#Value won", "#Win rate", "#Active projects", "#To collect"], perCluster.map((x) => `<tr><td>${x.id ? `<a class="link" href="#cluster/${x.id}">${esc(x.name)}</a>` : esc(x.name)}</td><td class="num">${x.fresh}</td><td class="num">${compact(val(x.o))}</td><td class="num">${compact(val(x.w))}</td><td class="num">${x.r === null ? "–" : Math.round(x.r) + "%"}</td><td class="num">${x.live}</td><td class="num">${compact(x.owed)}</td></tr>`), "plain"), "full flush") : "";
+  return head("Reports", "", tabs("period", [["30", "30 days"], ["90", "90 days"], ["365", "12 months"], ["0", "All time"]], period) + filters()) +
+    `<div class="kpis n5">${kpi("New deals", cur.length, delta(cur.length, made(1).length, days))}${kpi("Value won", compact(val(won)), delta(val(won), val(wonB), days))}${kpi("Win rate", r === null ? "–" : Math.round(r) + "%", r === null ? "No closed deals" : rb === null ? `${won.length} won, ${lost.length} lost` : `<i class="${r > rb ? "up" : r < rb ? "dn" : ""}">${r > rb ? "↑" : r < rb ? "↓" : ""} ${Math.abs(Math.round(r - rb))} pts</i> vs previous ${days} days`)}${kpi("Average time to win", avg === null ? "–" : many(avg, "day"), avg === null ? "No deals won" : `From ${many(won.length, "won deal")}`)}${kpi("Open pipeline", compact(val(open)), `${many(open.length, "deal")} today`)}</div>
+    <div class="report">` +
+    box("Pipeline flow", `Deals created ${days ? `in the last ${days === 365 ? "12 months" : days + " days"}` : "so far"}, and how far they got`, `<div class="scroll"><div class="flowgrid"><div class="cells">${cells}</div>${funnel(reached)}</div></div><div class="after"><div><h3>Dropped out</h3><div class="chain">${flowBit("Lost", nLost.length, nLost.length ? compact(val(nLost)) : "None")}</div></div><div><h3>Delivery of won work</h3><div class="chain">${flowBit("Building", P.Building.length, amt(P.Building))}${icon("go")}${flowBit("Delivered", P.Delivered.length, amt(P.Delivered))}${icon("go")}${flowBit("Closed", P.Closed.length, amt(P.Closed))}</div></div></div>`, "full flush") +
+    box("Value created and won", unit === 1 ? "By day" : unit ? "By week" : "By month, last 12 months", trend(rows, ["New deals", "Won"], compact, innerWidth < 820 ? 350 : 760), "two") +
+    box("Why deals are lost", "", why.length ? why.map(([k, v]) => `<div class="rank"><p><span>${esc(k)}</span><b>${v}</b></p>${line((v / why[0][1]) * 100, "var(--c-grey)")}</div>`).join("") : '<p class="none">No deals were lost in this period.</p>') +
+    box("Team performance", "", `<div class="tablewrap"><table class="data plain"><thead><tr><th>Member</th><th class="num">Open deals</th><th class="num">Open value</th><th class="num">Won</th><th class="num">Value won</th><th class="num">Win rate</th><th class="num">Overdue</th></tr></thead><tbody>${team.map((x) => `<tr><td><div class="who">${face(x.u.id)}<span>${esc(x.u.name)}</span></div></td><td class="num">${x.o.length}</td><td class="num">${compact(val(x.o))}</td><td class="num">${x.w.length}</td><td class="num">${compact(val(x.w))}</td><td class="num">${x.r === null ? "–" : Math.round(x.r) + "%"}</td><td class="num ${x.late ? "bad" : ""}">${x.late}</td></tr>`).join("")}</tbody></table></div>`, "full flush") +
+    clusterBox + box("Where clients come from", "New deals by source", donut(SOURCES, cur.map((j) => by("companies", j.d.company_id)?.source), "deals")) + box("What clients want", "New deals by solution", donut(SOLUTIONS, cur.map((j) => j.d.solution), "deals")) +
+    box("Payments to collect", "Largest balances", owed.length ? owed.map((p) => `<div class="rank"><p><button type="button" class="link" data-act="goProject" data-id="${p.id}">${esc(cname(p.company_id))}</button><b>${compact(p.amount - p.received)}</b></p>${line((p.received / p.amount) * 100, "var(--c2)")}<small>${Math.round((p.received / p.amount) * 100)}% of ${compact(p.amount)} received</small></div>`).join("") : '<p class="none">Nothing is pending.</p>') + "</div>";
+};

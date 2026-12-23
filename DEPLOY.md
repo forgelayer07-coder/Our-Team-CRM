@@ -52,6 +52,10 @@ Open the service address, enter the `SETUP_CODE`, and create your account. Then 
 - **Backup:** click **Team > Download backup** every week and keep the file safe. Free Turso can only go back 1 day.
 - **Stop using Start CRM.bat** once the team is online. It uses a separate database on your PC.
 
+## Updating to version 2
+
+Download a backup first. The first start adds the new tables and columns and keeps all data. Do not go back to version 1 afterwards: it cannot open the upgraded database.
+
 ## Restore a downloaded backup
 
 Keep the file. It is a complete copy, and opens on a PC by following "Restore a backup" in README.md.

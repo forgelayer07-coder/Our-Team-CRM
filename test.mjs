@@ -35,11 +35,14 @@ test("setup once, then login is required", async () => {
   assert.equal((await anon("state")).status, 401);
   assert.equal((await anon("export.csv")).status, 401);
   assert.equal((await admin("setup", "POST", { name: "A", email: "a@x.in", password: "short" })).status, 400);
-  assert.equal((await admin("setup", "POST", { name: "Admin", email: "a@x.in", password: "password1" })).status, 200);
-  assert.equal((await anon("setup", "POST", { name: "B", email: "b@x.in", password: "password1" })).status, 403);
-  assert.equal((await admin("users", "POST", { name: "Member", email: "m@x.in", password: "password2" })).status, 200);
+  assert.equal((await admin("setup", "POST", { name: "Admin", email: "a@x.in", password: "river-lamp-41" })).status, 200);
+  assert.equal((await anon("setup", "POST", { name: "B", email: "b@x.in", password: "river-lamp-41" })).status, 403);
+  assert.equal((await admin("users", "POST", { name: "Member", email: "m@x.in", password: "stone-kite-52" })).status, 200);
   assert.equal((await member("login", "POST", { email: "m@x.in", password: "wrong" })).status, 401);
-  assert.equal((await member("login", "POST", { email: "M@x.in", password: "password2" })).status, 200);
+  assert.equal((await member("login", "POST", { email: "M@x.in", password: "stone-kite-52" })).status, 200);
+  assert.equal((await member("state")).status, 403, "the temporary password must be replaced first");
+  assert.equal((await member("password", "POST", { current: "stone-kite-52", password: "12345678" })).status, 400);
+  assert.equal((await member("password", "POST", { current: "stone-kite-52", password: "maple-boat-74" })).status, 200);
 });
 test("new client saves company, deal and note together", async () => {
   assert.equal((await admin("intake", "POST", { company: { name: "Broken" }, deal: { ...deal, next_action: "" } })).status, 400);
@@ -68,7 +71,7 @@ test("lost needs a reason; won creates exactly one project", async () => {
 });
 test("permissions, bad input and cross-site requests", async () => {
   assert.equal((await member("deals/1", "DELETE", {})).status, 403);
-  assert.equal((await member("users", "POST", { name: "Z", email: "z@x.in", password: "password3" })).status, 403);
+  assert.equal((await member("users", "POST", { name: "Z", email: "z@x.in", password: "cloud-desk-63" })).status, 403);
   assert.equal((await admin("companies/1", "DELETE", {})).status, 400);
   assert.equal((await admin("projects/1", "PATCH", { link: "javascript:alert(1)", rev: 1 })).status, 400);
   assert.equal((await admin("tasks", "POST", { title: "t", owner_id: 1 }, { origin: "http://evil.example" })).status, 403);
@@ -113,7 +116,7 @@ test("online mode: first account needs the setup code, cookie is Secure", async 
   const s = spawn(process.execPath, [path.join(import.meta.dirname, "server.mjs")], { env: { ...process.env, PORT: p, HOST: "127.0.0.1", ONLINE: "1", SETUP_CODE: "secret-code", CRM_DATA_DIR: d, CRM_BACKUP_DIR: path.join(d, "b") }, stdio: "ignore" });
   try {
     for (let i = 0; ; i++) { try { assert.equal((await fetch(`http://127.0.0.1:${p}/healthz`)).status, 200); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 50)); } }
-    const setup = (code) => fetch(`http://127.0.0.1:${p}/api/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "A", email: "a@x.in", password: "password1", code }) });
+    const setup = (code) => fetch(`http://127.0.0.1:${p}/api/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "A", email: "a@x.in", password: "river-lamp-41", code }) });
     assert.equal((await setup("wrong")).status, 403);
     const ok = await setup("secret-code");
     assert.equal(ok.status, 200);
