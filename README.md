@@ -46,6 +46,7 @@ Needs Node.js 24 or newer. There are no packages to install.
 
 - `server.mjs`: backend (API, login, SQLite database, backups)
 - `public/`: frontend
-- `node --test test.mjs`: tests, on a temporary database
+- `remote.mjs`: saves to the free online database when `TURSO_URL` is set
+- `npm test`: tests, on temporary databases
 
 To put it online, follow [DEPLOY.md](DEPLOY.md).

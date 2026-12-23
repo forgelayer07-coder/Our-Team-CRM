@@ -6,6 +6,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
+import { connect, Conflict, TABLES as SYNCED } from "./remote.mjs";
 
 const ROOT = import.meta.dirname;
 const PORT = Number(process.env.PORT || 4100);
@@ -23,12 +24,18 @@ const CLOSED = ["Won", "Lost"];
 const ACTIVITY = ["Meeting", "Call", "WhatsApp", "Email", "Demo", "Note", "System"];
 const PROJECT_STATUS = ["Not started", "In progress", "Waiting for client", "Delivered", "Closed"];
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const db = new DatabaseSync(path.join(DATA_DIR, "crm.db"));
+// With TURSO_URL set, data lives in the online database and the server keeps an in-memory copy (see remote.mjs).
+const cloud = process.env.TURSO_URL ? connect(process.env.TURSO_URL, process.env.TURSO_TOKEN || "") : null;
+if (process.env.RENDER && !cloud && !process.env.CRM_DATA_DIR) {
+  console.error("STOPPED to protect your data: add TURSO_URL and TURSO_TOKEN in Render > Environment. See DEPLOY.md.");
+  process.exit(1);
+}
+if (!cloud) fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(cloud ? ":memory:" : path.join(DATA_DIR, "crm.db"));
 db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
 const META = `id INTEGER PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)`;
-db.exec(`
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, pass TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'member', active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
@@ -45,16 +52,55 @@ CREATE TABLE IF NOT EXISTS projects(${META}, company_id INTEGER NOT NULL REFEREN
   deadline TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0, link TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS tasks(${META}, title TEXT NOT NULL, owner_id INTEGER REFERENCES users(id), due TEXT NOT NULL DEFAULT '',
   done INTEGER NOT NULL DEFAULT 0, project_id INTEGER REFERENCES projects(id));
-`);
+`;
+db.exec(SCHEMA);
 
 class Err extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const now = () => new Date().toISOString();
 const one = (sql, ...a) => db.prepare(sql).get(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
-const run = (sql, ...a) => db.prepare(sql).run(...a);
-function tx(fn) {
+let writes = []; // what the current change has written, to repeat in the online database
+const run = (sql, ...a) => {
+  const r = db.prepare(sql).run(...a);
+  if (cloud) writes.push({ sql, args: a, id: /^INSERT INTO (?!sessions)/.test(sql) ? Number(r.lastInsertRowid) : null });
+  return r;
+};
+let queue = Promise.resolve();
+const locked = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+async function reload() {
+  const data = await cloud.pull();
+  db.exec("PRAGMA foreign_keys=OFF; BEGIN");
+  try {
+    for (const t of SYNCED) {
+      db.exec("DELETE FROM " + t);
+      for (const row of data[t]) { const k = Object.keys(row); db.prepare(`INSERT INTO ${t}(${k}) VALUES(${k.map(() => "?")})`).run(...Object.values(row)); }
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; } finally { db.exec("PRAGMA foreign_keys=ON"); }
+}
+// Every change goes through here, one at a time. fn must not wait for anything itself.
+const tx = (fn) => locked(async () => {
+  writes = [];
   db.exec("BEGIN IMMEDIATE");
-  try { const r = fn(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; }
+  let r, sent = false;
+  try {
+    r = fn();
+    if (cloud && writes.length) { sent = true; await cloud.push(writes); }
+    db.exec("COMMIT");
+    return r;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    if (!sent) throw e;
+    stale = true;
+    await freshen();
+    if (e instanceof Conflict) throw new Err(409, "The data was updated just now. The latest version has been loaded, please try again.");
+    console.error("SAVE FAILED:", e.message);
+    throw new Err(503, "The online database did not confirm this change. Check whether it was saved before trying again.");
+  }
+});
+let stale = false, checked = 0;
+async function freshen() { // runs inside the lock
+  try { if (stale || (await cloud.changed())) await reload(); stale = false; checked = Date.now(); } catch (e) { console.error("ONLINE DATABASE:", e.message); }
 }
 
 // ---------- validation ----------
@@ -222,9 +268,11 @@ async function api(req, res, route, body) {
       if (!crypto.timingSafeEqual(Buffer.from(sha(String(body.code || ""))), Buffer.from(sha(SETUP_CODE)))) { failed("setup"); throw new Err(403, "Wrong setup code"); }
     }
     const row = [text("Name", 80, true)(body.name), email(body.email), await hash(password(body.password))];
-    if (!needsSetup()) throw new Err(403, "Setup is already done");
-    startSession(res, Number(run("INSERT INTO users(name,email,pass,role,created_at) VALUES(?,?,?,'admin',?)", ...row, now()).lastInsertRowid));
-    return { ok: true };
+    return tx(() => {
+      if (!needsSetup()) throw new Err(403, "Setup is already done");
+      startSession(res, Number(run("INSERT INTO users(name,email,pass,role,created_at) VALUES(?,?,?,'admin',?)", ...row, now()).lastInsertRowid));
+      return { ok: true };
+    });
   }
   if (route === "login" && m === "POST") {
     const mail = String(body.email || "").trim().toLowerCase().slice(0, 200);
@@ -234,16 +282,16 @@ async function api(req, res, route, body) {
     const ok = await verify(String(body.password || "").slice(0, 200), u?.pass || DUMMY);
     if (!u || !ok) { failed(key); throw new Err(401, "Wrong email or password"); }
     fails.delete(key);
-    startSession(res, u.id);
-    return { ok: true };
+    return tx(() => { startSession(res, u.id); return { ok: true }; });
   }
   if (!user) throw new Err(401, "Please log in");
   if (route === "logout" && m === "POST") {
-    run("DELETE FROM sessions WHERE token=?", sha(readToken(req)));
+    await tx(() => run("DELETE FROM sessions WHERE token=?", sha(readToken(req))));
     res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
     return { ok: true };
   }
   if (route === "state" && m === "GET") {
+    if (cloud && (stale || Date.now() - checked > 15e3)) await locked(freshen);
     const s = { me: user, stages: STAGES, activityTypes: ACTIVITY.filter((a) => a !== "System"), projectStatus: PROJECT_STATUS,
       users: all("SELECT id,name,email,role,active FROM users ORDER BY name") };
     for (const t of ["companies", "deals", "activities", "projects", "tasks"]) s[t] = all(`SELECT * FROM ${t} WHERE deleted=0 ORDER BY id DESC`);
@@ -253,9 +301,12 @@ async function api(req, res, route, body) {
     const key = "pw|" + user.id;
     throttle(key);
     if (!(await verify(String(body.current || ""), one("SELECT pass FROM users WHERE id=?", user.id).pass))) { failed(key); throw new Err(400, "Current password is wrong"); }
-    run("UPDATE users SET pass=? WHERE id=?", await hash(password(body.password)), user.id);
-    run("DELETE FROM sessions WHERE user_id=? AND token<>?", user.id, sha(readToken(req)));
-    return { ok: true };
+    const pass = await hash(password(body.password));
+    return tx(() => {
+      run("UPDATE users SET pass=? WHERE id=?", pass, user.id);
+      run("DELETE FROM sessions WHERE user_id=? AND token<>?", user.id, sha(readToken(req)));
+      return { ok: true };
+    });
   }
   // New client: company + deal + first note, saved together or not at all.
   if (route === "intake" && m === "POST") return tx(() => {
@@ -270,18 +321,22 @@ async function api(req, res, route, body) {
     adminOnly(user);
     if (m === "POST" && !id) {
       const row = [text("Name", 80, true)(body.name), email(body.email), await hash(password(body.password)), pick("Role", ["admin", "member"])(body.role || "member")];
-      if (one("SELECT id FROM users WHERE email=?", row[1])) throw new Err(400, "This email already has an account");
-      return { id: Number(run("INSERT INTO users(name,email,pass,role,created_at) VALUES(?,?,?,?,?)", ...row, now()).lastInsertRowid) };
+      return tx(() => {
+        if (one("SELECT id FROM users WHERE email=?", row[1])) throw new Err(400, "This email already has an account");
+        return { id: Number(run("INSERT INTO users(name,email,pass,role,created_at) VALUES(?,?,?,?,?)", ...row, now()).lastInsertRowid) };
+      });
     }
     if (m === "PATCH") {
       const u = one("SELECT * FROM users WHERE id=?", Number(id));
       if (!u) throw new Err(404, "Member not found");
       if (u.id === user.id) throw new Err(400, "You cannot change your own access. Ask another admin.");
       const pass = body.password ? await hash(password(body.password)) : u.pass;
+      return tx(() => {
       run("UPDATE users SET name=?,role=?,active=?,pass=? WHERE id=?", text("Name", 80, true)(body.name ?? u.name),
         pick("Role", ["admin", "member"])(body.role ?? u.role), "active" in body ? (body.active ? 1 : 0) : u.active, pass, u.id);
       if (body.password || body.active === 0 || body.active === false) run("DELETE FROM sessions WHERE user_id=?", u.id);
       return { ok: true };
+      });
     }
   }
   // Follow-up done: note + stage + the next follow-up in one step.
@@ -352,9 +407,9 @@ const server = http.createServer(async (req, res) => {
         const u = currentUser(req);
         if (!u) throw new Err(401, "Please log in");
         adminOnly(u);
-        const tmp = path.join(DATA_DIR, `download-${crypto.randomUUID()}.db`);
+        const tmp = path.join(cloud ? os.tmpdir() : DATA_DIR, `download-${crypto.randomUUID()}.db`);
         try {
-          db.prepare("VACUUM INTO ?").run(tmp);
+          await locked(() => db.prepare("VACUUM INTO ?").run(tmp));
           const file = fs.readFileSync(tmp);
           res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="crm-backup.db"' });
           return res.end(file);
@@ -369,6 +424,7 @@ const server = http.createServer(async (req, res) => {
     res.end(fs.readFileSync(path.join(ROOT, "public", f[0])));
   } catch (e) {
     if (!e.status) console.error(e);
+    if (!res.headersSent) res.removeHeader("Set-Cookie");
     if (res.headersSent) res.end(); else send(e.status || 500, { error: e.status ? e.message : "Something went wrong on the server" });
   }
 });
@@ -392,11 +448,16 @@ server.on("error", (e) => {
   console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. The CRM may already be running: open http://localhost:${PORT}` : e.message);
   process.exit(1);
 });
+if (cloud) {
+  try { await cloud.init(SCHEMA.split(";").map((x) => x.trim()).filter(Boolean)); await reload(); checked = Date.now(); }
+  catch (e) { console.error("Cannot open the online database:", e.message); process.exit(1); }
+}
 server.listen(PORT, HOST, () => {
   console.log(`\n  ForgeLayer Team CRM is running. Keep this window open.\n\n  This computer:  http://localhost:${PORT}`);
   if (HOST === "0.0.0.0") for (const list of Object.values(os.networkInterfaces())) for (const i of list)
     if (i.family === "IPv4" && !i.internal) console.log(`  Same Wi-Fi:     http://${i.address}:${PORT}`);
-  console.log(`\n  Database: ${DATA_DIR}\n  Backups:  ${BACKUP_DIR}\n`);
-  backup();
-  setInterval(backup, 3600e3).unref();
+  console.log(`\n  Database: ${cloud ? "online (Turso)" : DATA_DIR}\n  Backups:  ${cloud ? "Team > Download backup" : BACKUP_DIR}\n`);
+  if (cloud) return; // this server's own disk may be temporary
+  locked(backup);
+  setInterval(() => locked(backup), 3600e3).unref();
 });
