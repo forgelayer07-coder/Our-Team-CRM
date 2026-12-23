@@ -29,7 +29,9 @@ Stages: New, Met, Qualified, Demo, Proposal, Negotiation, Won, Lost.
 
 Admins can manage members and delete clients, deals and projects. Everyone can do everything else.
 
-**Reports** shows the work flowchart, pie charts, deal value by stage, new deals per month, team workload and project payments. Click any flowchart box to see its list.
+**Reports** shows how far deals get at each stage, value created and won over time, lost reasons, team performance, client sources and payments to collect. Pick 30 days, 90 days, 12 months or all time. Each period is compared with the one before it. Click any stage to see its list.
+
+**Preview with sample data** (shown on Today and Reports until you have a deal) fills the screens with made-up clients in your browser only. Nothing is saved.
 
 Press **Ctrl K** anywhere to search or jump. The sun icon switches light and dark mode.
 

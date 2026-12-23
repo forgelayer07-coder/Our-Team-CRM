@@ -397,7 +397,7 @@ function exportCsv() {
   return "\ufeff" + [head, ...rows.map((r) => head.map((h) => r[h]))].map((r) => r.map(cell).join(",")).join("\r\n");
 }
 
-const FILES = { "/": ["index.html", "text/html"], "/theme.js": ["theme.js", "text/javascript"], "/sheet.js": ["sheet.js", "text/javascript"], "/inter.woff2": ["inter.woff2", "font/woff2"], "/grotesk.woff2": ["grotesk.woff2", "font/woff2"],
+const FILES = { "/": ["index.html", "text/html"], "/theme.js": ["theme.js", "text/javascript"], "/sample.js": ["sample.js", "text/javascript"], "/sheet.js": ["sheet.js", "text/javascript"], "/inter.woff2": ["inter.woff2", "font/woff2"],
   "/client-template.xlsx": ["client-template.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], "/charts.js": ["charts.js", "text/javascript"], "/app.js": ["app.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/icon.svg": ["icon.svg", "image/svg+xml"] };
 async function readBody(req) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) throw new Err(415, "JSON expected");

@@ -1,5 +1,6 @@
 // ForgeLayer Team CRM: frontend. Every value from the database goes through esc() before it reaches the page.
-import { esc, pie, bars, stacked, columns, meters, flow, card } from "/charts.js";
+import { esc, donut, funnel, line, trend } from "/charts.js";
+import { sampleState } from "/sample.js";
 import { FIELDS, guess, prepare, readCsv, readXlsx } from "/sheet.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -22,7 +23,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/>', plus: '<path d="M12 5v14M5 12h14"/>', up: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>', down: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
   phone: '<path d="M5 4h4l1.500 5-2 1.500a12 12 0 0 0 5 5l1.500-2 5 1.500v4a1.500 1.500 0 0 1-1.600 1.500A16.500 16.500 0 0 1 3.500 5.600 1.500 1.500 0 0 1 5 4z"/>', chat: '<path d="M4 20l1.300-4A8 8 0 1 1 8.200 18.900z"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.500 7l8.500 6 8.500-6"/>',
-  edit: '<path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/>', alert: '<path d="M12 4l9 16H3zM12 10v4.500M12 17.300v.2"/>', out: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>', key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>', go: '<path d="M9 6l6 6-6 6"/>', deal: '<path d="M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8M12 12v8"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', edit: '<path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/>', alert: '<path d="M12 4l9 16H3zM12 10v4.500M12 17.300v.2"/>', out: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>', key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>', go: '<path d="M9 6l6 6-6 6"/>', deal: '<path d="M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8M12 12v8"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const VIEWS = ["Today", "Pipeline", "Clients", "Projects", "Tasks", "Reports", "Team"];
@@ -30,10 +31,11 @@ const SOLUTIONS = ["ERP", "CRM", "Website", "SaaS product", "Custom software", "
 const SOURCES = ["Direct visit", "Referral", "Website", "WhatsApp", "Phone call", "Event", "Other"];
 const PROJECT_STEPS = { Building: (p) => !["Delivered", "Closed"].includes(p.status), Delivered: (p) => p.status === "Delivered", Closed: (p) => p.status === "Closed" };
 
-let S = null, q = "", who = "", tab = "all", taskTab = "open", sort = { key: "recent", dir: -1 }, shown = 50, busy = false;
+let S = null, q = "", who = "", tab = "all", taskTab = "open", sort = { key: "recent", dir: -1 }, shown = 50, busy = false, demo = false, period = "90";
 const view = () => VIEWS.find((v) => v.toLowerCase() === location.hash.slice(1)) || "Today";
 
 async function api(route, method = "GET", body) {
+  if (demo && method !== "GET") throw new Error("This is sample data, so nothing is saved. Click Exit preview to work with your own.");
   let r;
   try { r = await fetch("/api/" + route, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) }); }
   catch { throw new Error("Cannot reach the CRM. Check your internet connection and try again."); }
@@ -47,7 +49,7 @@ async function api(route, method = "GET", body) {
 }
 let timer;
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(timer); timer = setTimeout(() => e.classList.remove("on"), 3500); }
-const load = async () => { S = await api("state"); render(); };
+const load = async () => { if (!demo) S = await api("state"); render(); };
 
 // ---------- lookups ----------
 const by = (list, id) => S[list].find((x) => x.id === Number(id));
@@ -80,6 +82,21 @@ const newClient = () => act("intake", "", "New client", "btn primary", "plus");
 const tabs = (name, list, on) => `<div class="tabs" role="group" aria-label="Filter">${list.map(([v, l, n]) => `<button type="button" data-tab="${name}:${v}" aria-pressed="${v === on}">${l}${n != null ? `<b>${n}</b>` : ""}</button>`).join("")}</div>`;
 const blank = (ic, title, text, buttons = "") => `<div class="blank">${icon(ic)}<h3>${title}</h3><p>${text}</p><div class="row">${buttons}</div></div>`;
 const kpi = (label, value, note, cls = "") => `<div class="${cls}"><span>${label}</span><b>${value}</b><small>${note}</small></div>`;
+const delta = (now, before, days) => { if (!days) return "All time"; if (!before) return now ? "None in the period before" : `Last ${days} days`; const p = Math.round(((now - before) / before) * 100); return `<i class="${p > 0 ? "up" : p < 0 ? "dn" : ""}">${p > 0 ? "↑" : p < 0 ? "↓" : ""} ${Math.abs(p)}%</i> vs previous ${days} days`; };
+const box = (title, note, body, cls = "", side = "") => `<section class="panel box ${cls}"><header><div><h2>${title}</h2>${note ? `<p>${note}</p>` : ""}</div>${side}</header>${body}</section>`;
+const previewBtn = () => act("preview", "", "Preview with sample data");
+// What the history says about each deal: how far it got, and when it was won or lost.
+function journeys() {
+  const m = new Map(S.deals.map((d) => [d.id, { d, reach: 0, from: 0, end: null }]));
+  for (let i = S.activities.length - 1; i >= 0; i--) { // oldest first
+    const a = S.activities[i], j = a.type === "System" && m.get(a.deal_id); if (!j) continue;
+    const made = a.text.match(/^Deal created at (\w+)/), mv = a.text.match(/^(\w+) → (\w+)/), to = made?.[1] || mv?.[2], k = S.stages.indexOf(to);
+    if (k >= 0 && k < 6) { j.reach = Math.max(j.reach, k); j.from = k; j.end = null; }
+    if (k >= 6) j.end = a.created_at;
+  }
+  for (const j of m.values()) { if (j.d.stage === "Won") j.reach = 6; if (!isOpen(j.d) && !j.end) j.end = j.d.updated_at; }
+  return [...m.values()];
+}
 const followUp = (d) => `<li class="line">${face(d.owner_id)}<div class="grow"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button><p>${esc(d.next_action)}</p></div>${stage(d.stage)}${due(d.next_date)}${act("log", d.id, "Log", "btn small")}</li>`;
 const taskRow = (t) => `<li class="line ${t.done ? "done" : ""}"><input type="checkbox" data-done="${t.id}" ${t.done ? "checked" : ""} aria-label="Mark done: ${esc(t.title)}"><div class="grow"><button type="button" class="link" data-act="task" data-id="${t.id}">${esc(t.title)}</button>${t.project_id && by("projects", t.project_id) ? `<p>${esc(by("projects", t.project_id).name)}</p>` : ""}</div>${due(t.due, t.done)}${face(t.owner_id)}</li>`;
 const group = (title, items, cls = "") => (items.length ? `<section class="group"><h2 class="${cls}">${title}<b>${items.length}</b></h2><ul class="list">${items.join("")}</ul></section>` : "");
@@ -87,24 +104,29 @@ const group = (title, items, cls = "") => (items.length ? `<section class="group
 const screens = {
   Today() {
     const t = today(), open = S.deals.filter((d) => isOpen(d) && mine(d)).sort(byDate("next_date")), tasks = S.tasks.filter((x) => !x.done && mine(x)).sort(byDate("due"));
-    const hour = new Date().getHours(), month = t.slice(0, 7), won = S.projects.filter((p) => p.deal_id && mine(p) && iso(new Date(p.created_at)).startsWith(month));
-    const left = S.projects.filter(mine).reduce((n, p) => n + Math.max(0, p.amount - p.received), 0), sum = (l, k) => l.reduce((n, x) => n + x[k], 0);
+    const month = t.slice(0, 7), won = S.projects.filter((p) => p.deal_id && mine(p) && iso(new Date(p.created_at)).startsWith(month));
+    const owed = S.projects.filter((p) => mine(p) && p.amount > p.received), sum = (l, k) => l.reduce((n, x) => n + x[k], 0);
     const pick = (f) => [...open.filter((d) => f(d.next_date)).map(followUp), ...tasks.filter((x) => x.due && f(x.due)).map(taskRow)];
     const late = pick((d) => d < t), now = pick((d) => d === t), soon = pick((d) => d > t && d <= plus(7));
     const quiet = open.filter((d) => { const a = lastTouch(d.id); return a && Date.now() - new Date(a) > 14 * 864e5; }).slice(0, 5);
-    const feed = S.activities.filter((a) => by("deals", a.deal_id)).slice(0, 7);
-    return head(`Good ${hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, ${esc(S.me.name.split(" ")[0])}`, new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }), whoFilter() + newClient()) +
-      `<div class="kpis">${kpi("Needs action", late.length + now.length, late.length ? `${late.length} overdue` : "Nothing overdue", late.length ? "warn" : "")}${kpi("Open pipeline", compact(sum(open, "value")), many(open.length, "deal"))}${kpi("Won this month", compact(sum(won, "amount")), many(won.length, "deal"))}${kpi("To collect", compact(left), "Balance on projects")}</div>
-      <div class="split"><div>${group("Overdue", late, "late") + group("Today", now) + group("Next 7 days", soon) || `<div class="panel">${S.deals.length ? blank("Tasks", "All clear", "No follow-ups or tasks for the next 7 days.") : blank("Clients", "Add your first clients", "Enter one by hand, or bring your list from Excel.", act("importer", "", "Import from Excel", "btn", "up") + newClient())}</div>`}</div>
-      <aside><section class="panel"><h2>Pipeline</h2>${S.stages.slice(0, 6).map((s) => { const l = open.filter((d) => d.stage === s), max = Math.max(1, ...S.stages.slice(0, 6).map((x) => open.filter((d) => d.stage === x).length)); return `<button type="button" class="funnel" data-act="step" data-id="${s}"><span>${s}</span><svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6" fill="var(--track)"/><rect width="${(l.length / max) * 100}" height="6" fill="var(--bar)"/></svg><b>${l.length}</b></button>`; }).join("")}</section>
-      ${quiet.length ? `<section class="panel"><h2>Gone quiet</h2><p class="muted">No update for more than 14 days</p>${quiet.map((d) => `<p class="mini"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button><span class="muted">${ago(lastTouch(d.id))}</span></p>`).join("")}</section>` : ""}
-      <section class="panel"><h2>Recent activity</h2>${feed.length ? `<ul class="feed">${feed.map((a) => { const d = by("deals", a.deal_id); return `<li>${face(a.created_by)}<div><p><b>${esc(uname(a.created_by).split(" ")[0])}</b> ${esc(say(a))}</p><p class="muted"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button> · ${ago(a.created_at)}</p></div></li>`; }).join("")}</ul>` : '<p class="muted">Updates from your team will show here.</p>'}</section></aside></div>`;
+    const feed = S.activities.filter((a) => by("deals", a.deal_id)).slice(0, 7), day = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+    if (!S.deals.length) {
+      const step = (done, title, text, btn) => `<li class="${done ? "ok" : ""}"><span class="tick">${done ? icon("check") : ""}</span><div class="grow"><b>${title}</b><p>${text}</p></div>${done ? '<span class="muted">Done</span>' : btn}</li>`;
+      return head("Today", day) + `<div class="start"><h2>Set up your workspace</h2><p>Three steps, then this page shows what needs your attention each day.</p><ul>${step(S.companies.length > 0, "Add your clients", "Import your Excel list, or enter one by hand.", act("importer", "", "Import from Excel", "btn primary", "up"))}${step(false, "Create your first deal", "A deal has a stage, an owner and a next action.", S.companies.length ? `<a class="btn" href="#clients">Open clients</a>` : act("intake", "", "New client"))}${step(S.users.filter((u) => u.active).length > 1, "Invite your team", "Each member gets their own login.", S.me.role === "admin" ? act("member", "", "Add member") : '<span class="muted">Ask an admin</span>')}</ul><footer><span>Want to see how it looks when it is in use?</span>${previewBtn()}</footer></div>`;
+    }
+    const max = Math.max(1, ...S.stages.slice(0, 6).map((s) => open.filter((d) => d.stage === s).length));
+    return head("Today", day, whoFilter() + newClient()) +
+      `<div class="kpis">${kpi("Needs action", late.length + now.length, late.length ? `<i class="dn">${late.length} overdue</i>` : "Nothing overdue")}${kpi("Open pipeline", compact(sum(open, "value")), many(open.length, "deal"))}${kpi("Won this month", compact(sum(won, "amount")), many(won.length, "deal"))}${kpi("To collect", compact(owed.reduce((n, p) => n + p.amount - p.received, 0)), `From ${many(owed.length, "project")}`)}</div>
+      <div class="split"><div>${group("Overdue", late, "late") + group("Today", now) + group("Next 7 days", soon) || `<div class="panel">${blank("Tasks", "All clear", "No follow-ups or tasks for the next 7 days.")}</div>`}</div>
+      <aside>${box("Open deals by stage", "", S.stages.slice(0, 6).map((s) => { const n = open.filter((d) => d.stage === s).length; return `<button type="button" class="stagerow" data-act="step" data-id="${s}"><span>${s}</span>${line((n / max) * 100)}<b>${n}</b></button>`; }).join(""))}
+      ${quiet.length ? box("Gone quiet", "No update for more than 14 days", quiet.map((d) => `<p class="mini"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button><span>${ago(lastTouch(d.id))}</span></p>`).join("")) : ""}
+      ${box("Recent activity", "", feed.length ? `<ul class="feed">${feed.map((a) => { const d = by("deals", a.deal_id); return `<li>${face(a.created_by)}<div><p><b>${esc(uname(a.created_by))}</b> ${esc(say(a))}</p><p class="muted"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button> · ${ago(a.created_at)}</p></div></li>`; }).join("")}</ul>` : '<p class="none">Updates from your team will show here.</p>')}</aside></div>`;
   },
   Pipeline() {
     const deals = S.deals.filter(mine), open = deals.filter(isOpen);
     return head("Pipeline", `${many(open.length, "open deal")} worth ${compact(open.reduce((n, d) => n + d.value, 0))}`, whoFilter() + newClient()) + `<div class="board">` + S.stages.map((s) => {
       const list = deals.filter((d) => d.stage === s).sort(byDate("next_date"));
-      return `<section class="col" data-stage="${s}" aria-label="${s}"><header>${stage(s)}<b>${list.length}</b><span>${list.length ? compact(list.reduce((n, d) => n + d.value, 0)) : ""}</span></header>${list.slice(0, 60).map((d) => `<article class="deal" draggable="true" data-deal="${d.id}"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button><p>${esc(d.title)}</p>${isOpen(d) ? `<p class="todo">${icon("go")}${esc(d.next_action)}</p>` : ""}<footer>${isOpen(d) ? due(d.next_date) : `<span class="due">${ago(lastTouch(d.id) || d.updated_at)}</span>`}<strong>${d.value ? compact(d.value) : ""}</strong>${face(d.owner_id)}</footer><select data-move="${d.id}" aria-label="Stage for ${esc(d.title)}">${opts(S.stages, d.stage)}</select></article>`).join("") || '<p class="drop">Drop a deal here</p>'}${list.length > 60 ? `<p class="drop">and ${list.length - 60} more. Filter by member, or use Clients.</p>` : ""}</section>`;
+      return `<section class="col" data-stage="${s}" aria-label="${s}"><header>${stage(s)}<b>${list.length}</b><span>${list.length ? compact(list.reduce((n, d) => n + d.value, 0)) : ""}</span></header>${list.slice(0, 60).map((d) => `<article class="deal" draggable="true" data-deal="${d.id}"><button type="button" class="link" data-act="deal" data-id="${d.id}">${esc(cname(d.company_id))}</button><p>${esc(d.title)}</p>${isOpen(d) ? `<p class="todo">${icon("go")}${esc(d.next_action)}</p>` : ""}<footer>${isOpen(d) ? due(d.next_date).replace("Overdue", "Late") : `<span class="due">${ago(lastTouch(d.id) || d.updated_at)}</span>`}<strong>${d.value ? compact(d.value) : ""}</strong>${face(d.owner_id)}</footer><select data-move="${d.id}" aria-label="Stage for ${esc(d.title)}">${opts(S.stages, d.stage)}</select></article>`).join("") || '<p class="drop">Drop a deal here</p>'}${list.length > 60 ? `<p class="drop">and ${list.length - 60} more. Filter by member, or use Clients.</p>` : ""}</section>`;
     }).join("") + "</div>";
   },
   Clients() {
@@ -124,7 +146,7 @@ const screens = {
     const list = S.projects.filter(mine);
     return head("Projects", "Created automatically when a deal is won", whoFilter() + (S.companies.length ? act("project", "", "New project", "btn primary", "plus") : "")) + `<div class="panel flush">` + (list.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>Project</th><th>Status</th><th>Deadline</th><th>Tasks</th><th class="num">Amount</th><th>Received</th><th>Owner</th></tr></thead><tbody>${list.map((p) => {
       const t = S.tasks.filter((x) => x.project_id === p.id), done = t.filter((x) => x.done).length, pct = p.amount ? Math.min(100, Math.round((p.received / p.amount) * 100)) : 0, over = ["Delivered", "Closed"].includes(p.status);
-      return `<tr data-act="project" data-id="${p.id}"><td><div class="who"><div><button type="button" class="link" data-act="project" data-id="${p.id}">${esc(p.name)}</button><p>${esc(cname(p.company_id))}</p></div></div></td><td data-l="Status"><span class="pill s-${p.status.split(" ")[0]}"><i></i>${esc(p.status)}</span></td><td data-l="Deadline">${p.deadline ? due(p.deadline, over) : '<span class="muted">Not set</span>'}</td><td data-l="Tasks">${t.length ? `${done} of ${t.length}` : '<span class="muted">None</span>'}</td><td data-l="Amount" class="num">${rupee(p.amount)}</td><td data-l="Received"><div class="prog"><svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6" fill="var(--track)"/><rect width="${pct}" height="6" fill="var(--bar)"/></svg><span>${pct}%</span></div></td><td data-l="Owner">${face(p.owner_id)}</td></tr>`;
+      return `<tr data-act="project" data-id="${p.id}"><td><div class="who"><div><button type="button" class="link" data-act="project" data-id="${p.id}">${esc(p.name)}</button><p>${esc(cname(p.company_id))}</p></div></div></td><td data-l="Status"><span class="pill s-${p.status.split(" ")[0]}"><i></i>${esc(p.status)}</span></td><td data-l="Deadline">${p.deadline ? due(p.deadline, over) : '<span class="muted">Not set</span>'}</td><td data-l="Tasks">${t.length ? `${done} of ${t.length}` : '<span class="muted">None</span>'}</td><td data-l="Amount" class="num">${rupee(p.amount)}</td><td data-l="Received"><div class="prog"><svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6" fill="var(--track)"/><rect width="${pct}" height="6" fill="var(--c2)"/></svg><span>${pct}%</span></div></td><td data-l="Owner">${face(p.owner_id)}</td></tr>`;
     }).join("")}</tbody></table></div>` : blank("Projects", "No projects yet", "Move a deal to Won and its project appears here.")) + "</div>";
   },
   Tasks() {
@@ -133,20 +155,30 @@ const screens = {
     return head("Tasks", "Who does what, and by when", whoFilter() + act("task", "", "New task", "btn primary", "plus")) + `<div class="tools">${tabs("task", [["open", "Open", open.length], ["done", "Done", done.length]], taskTab)}</div>` + (body || `<div class="panel">${blank("Tasks", taskTab === "done" ? "Nothing finished yet" : "No open tasks", taskTab === "done" ? "Tasks you tick off will show here." : "Add a task and give it an owner and a date.")}</div>`);
   },
   Reports() {
-    const deals = S.deals.filter(mine), projects = S.projects.filter(mine), open = deals.filter(isOpen), n = {};
-    for (const s of S.stages) n[s] = deals.filter((d) => d.stage === s).length;
-    for (const [s, f] of Object.entries(PROJECT_STEPS)) n[s] = projects.filter(f).length;
-    const done = n.Won + n.Lost, months = [...Array(6)].map((_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + i); return d; });
-    const unpaid = projects.filter((p) => p.amount > p.received).sort((a, b) => b.amount - b.received - a.amount + a.received).slice(0, 6);
-    return head("Reports", "Live numbers from your team's work", whoFilter()) +
-      `<div class="kpis">${kpi("Total deals", deals.length, many(open.length, "open deal"))}${kpi("Win rate", done ? Math.round((n.Won / done) * 100) + "%" : "None yet", `${n.Won} won, ${n.Lost} lost`)}${kpi("Open pipeline", compact(open.reduce((t, d) => t + d.value, 0)), "Expected value")}${kpi("Received", compact(projects.reduce((t, p) => t + p.received, 0)), "From all projects")}</div><div class="charts">` +
-      card("Work flowchart", "From first contact to finished project, with how many are at each step now", flow(n), "full") +
-      card("Where clients come from", "Deals by how we met the client", pie(SOURCES, deals.map((d) => by("companies", d.company_id)?.source), "deals", "Add a client to see this chart.")) +
-      card("What clients want", "Deals by solution", pie(SOLUTIONS, deals.map((d) => d.solution), "deals", "Add a client to see this chart.")) +
-      card("Open deal value by stage", "Expected rupees at each stage", bars(S.stages.slice(0, 6).map((s) => { const v = open.filter((d) => d.stage === s).reduce((t, d) => t + d.value, 0); return [s, v, `${s}: ${rupee(v)} from ${many(n[s], "deal")}`]; }), rupee, ["Stage", "Value"])) +
-      card("New deals per month", "Last 6 months", columns(months.map((m) => [m.toLocaleDateString("en-IN", { month: "short" }), deals.filter((d) => iso(new Date(d.created_at)).slice(0, 7) === iso(m).slice(0, 7)).length]), "new deals")) +
-      card("Team workload", "Open deals and open tasks for each member", stacked(S.users.filter((u) => !who || u.id === Number(who)).map((u) => [u.name, S.deals.filter((d) => isOpen(d) && d.owner_id === u.id).length, S.tasks.filter((t) => !t.done && t.owner_id === u.id).length]), ["Deals", "Tasks"], "No open work yet.")) +
-      card("Project payments", "Projects with the most left to collect", meters(unpaid.map((p) => [p.id, p.name, p.received, p.amount]), rupee, "No payments are pending.")) + "</div>";
+    if (!S.deals.length) return head("Reports", "") + `<div class="panel">${blank("Reports", "Reports start with your first deal", "You will see conversion between stages, value won over time, where clients come from and how each member is doing.", previewBtn() + act("importer", "", "Import from Excel", "btn primary", "up"))}</div>`;
+    const days = Number(period), ms = days * 864e5, now = Date.now(), within = (t, back = 0) => !days ? !back : now - new Date(t) < ms * (back + 1) && now - new Date(t) >= ms * back;
+    const all = journeys().filter((j) => mine(j.d)), made = (b) => all.filter((j) => within(j.d.created_at, b)), ended = (b, s) => all.filter((j) => j.d.stage === s && within(j.end, b)), val = (l) => l.reduce((n, j) => n + j.d.value, 0);
+    const cur = made(0), won = ended(0, "Won"), lost = ended(0, "Lost"), wonB = ended(1, "Won"), lostB = ended(1, "Lost"), rate = (w, l) => (w.length + l.length ? (w.length / (w.length + l.length)) * 100 : null), r = rate(won, lost), rb = days ? rate(wonB, lostB) : null;
+    const spent = won.map((j) => (new Date(j.end) - new Date(j.d.created_at)) / 864e5), avg = spent.length ? Math.round(spent.reduce((a, b) => a + b, 0) / spent.length) : null, projects = S.projects.filter(mine), open = all.filter((j) => isOpen(j.d));
+    // funnel: deals created in the period, by the furthest step they reached
+    const steps = [...S.stages.slice(0, 6), "Won"], reached = steps.map((_, i) => cur.filter((j) => j.reach >= i).length);
+    const cells = steps.map((s, i) => { const here = cur.filter((j) => j.d.stage === s), pct = i && reached[i - 1] ? Math.round((reached[i] / reached[i - 1]) * 100) : null; return `<button type="button" data-act="step" data-id="${s}"><span>${s}</span><b>${reached[i]}</b><small>${i ? (pct === null ? "No deals before" : `${pct}% of ${steps[i - 1]}`) : "Entered pipeline"}</small><small class="now">${s === "Won" ? compact(val(here)) : `${here.length} here now`}</small></button>`; }).join("");
+    const nLost = cur.filter((j) => j.d.stage === "Lost"), flowBit = (name, n, note) => `<button type="button" data-act="step" data-id="${name}"><span>${name}</span><b>${n}</b><small>${note}</small></button>`;
+    const P = Object.fromEntries(Object.entries(PROJECT_STEPS).map(([k, f]) => [k, projects.filter(f)])), amt = (l) => compact(l.reduce((n, p) => n + p.amount, 0));
+    // trend buckets: days, weeks or months
+    const unit = days === 30 ? 1 : days === 90 ? 7 : 0, n = unit ? Math.ceil(days / unit) : 12, buckets = [...Array(n)].map((_, i) => { if (unit) { const e = new Date(now - (n - 1 - i) * unit * 864e5), b = new Date(e - (unit - 1) * 864e5); return { l: b.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), a: iso(b), z: iso(e) }; } const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - n + 1 + i); return { l: d.toLocaleDateString("en-IN", { month: "short" }), a: iso(d), z: iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; });
+    const inB = (t, b) => { const x = iso(new Date(t)); return x >= b.a && x <= b.z; }, rows = buckets.map((b) => [b.l, val(all.filter((j) => inB(j.d.created_at, b))), val(all.filter((j) => j.d.stage === "Won" && inB(j.end, b)))]);
+    const team = S.users.filter((u) => (u.active || all.some((j) => j.d.owner_id === u.id)) && (!who || u.id === Number(who))).map((u) => { const m = (l) => l.filter((j) => j.d.owner_id === u.id), w = m(won), o = m(open); return { u, o, w, r: rate(w, m(lost)), late: o.filter((j) => j.d.next_date < today()).length + S.tasks.filter((t) => !t.done && t.owner_id === u.id && t.due && t.due < today()).length }; }).sort((a, b) => val(b.w) - val(a.w));
+    const why = Object.entries(lost.reduce((m, j) => { const k = j.d.lost_reason || "Not recorded"; m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5), owed = projects.filter((p) => p.amount > p.received).sort((a, b) => b.amount - b.received - a.amount + a.received).slice(0, 6);
+    return head("Reports", "", tabs("period", [["30", "30 days"], ["90", "90 days"], ["365", "12 months"], ["0", "All time"]], period) + whoFilter()) +
+      `<div class="kpis five">${kpi("New deals", cur.length, delta(cur.length, made(1).length, days))}${kpi("Value won", compact(val(won)), delta(val(won), val(wonB), days))}${kpi("Win rate", r === null ? "–" : Math.round(r) + "%", r === null ? "No closed deals" : rb === null ? `${won.length} won, ${lost.length} lost` : `<i class="${r > rb ? "up" : r < rb ? "dn" : ""}">${r > rb ? "↑" : r < rb ? "↓" : ""} ${Math.abs(Math.round(r - rb))} pts</i> vs previous ${days} days`)}${kpi("Average time to win", avg === null ? "–" : many(avg, "day"), avg === null ? "No deals won" : `From ${many(won.length, "won deal")}`)}${kpi("Open pipeline", compact(val(open)), `${many(open.length, "deal")} today`)}</div>
+      <div class="report">` +
+      box("Pipeline flow", `Deals created ${days ? `in the last ${days === 365 ? "12 months" : days + " days"}` : "so far"}, and how far they got`, `<div class="scroll"><div class="flowgrid"><div class="cells">${cells}</div>${funnel(reached)}</div></div><div class="after"><div><h3>Dropped out</h3><div class="chain">${flowBit("Lost", nLost.length, nLost.length ? compact(val(nLost)) : "None")}</div></div><div><h3>Delivery of won work</h3><div class="chain">${flowBit("Building", P.Building.length, amt(P.Building))}${icon("go")}${flowBit("Delivered", P.Delivered.length, amt(P.Delivered))}${icon("go")}${flowBit("Closed", P.Closed.length, amt(P.Closed))}</div></div></div>`, "full flush") +
+      box("Value created and won", unit === 1 ? "By day" : unit ? "By week" : "By month, last 12 months", trend(rows, ["New deals", "Won"], compact, innerWidth < 820 ? 350 : 760), "two") +
+      box("Why deals are lost", "", why.length ? why.map(([k, v]) => `<div class="rank"><p><span>${esc(k)}</span><b>${v}</b></p>${line((v / why[0][1]) * 100, "var(--c-grey)")}</div>`).join("") : '<p class="none">No deals were lost in this period.</p>') +
+      box("Team performance", "", `<div class="tablewrap"><table class="data plain"><thead><tr><th>Member</th><th class="num">Open deals</th><th class="num">Open value</th><th class="num">Won</th><th class="num">Value won</th><th class="num">Win rate</th><th class="num">Overdue</th></tr></thead><tbody>${team.map((x) => `<tr><td><div class="who">${face(x.u.id)}<span>${esc(x.u.name)}</span></div></td><td class="num">${x.o.length}</td><td class="num">${compact(val(x.o))}</td><td class="num">${x.w.length}</td><td class="num">${compact(val(x.w))}</td><td class="num">${x.r === null ? "–" : Math.round(x.r) + "%"}</td><td class="num ${x.late ? "bad" : ""}">${x.late}</td></tr>`).join("")}</tbody></table></div>`, "full flush") +
+      box("Where clients come from", "New deals by source", donut(SOURCES, cur.map((j) => by("companies", j.d.company_id)?.source), "deals")) + box("What clients want", "New deals by solution", donut(SOLUTIONS, cur.map((j) => j.d.solution), "deals")) +
+      box("Payments to collect", "Largest balances", owed.length ? owed.map((p) => `<div class="rank"><p><button type="button" class="link" data-act="project" data-id="${p.id}">${esc(cname(p.company_id))}</button><b>${compact(p.amount - p.received)}</b></p>${line((p.received / p.amount) * 100, "var(--c2)")}<small>${Math.round((p.received / p.amount) * 100)}% of ${compact(p.amount)} received</small></div>`).join("") : '<p class="none">Nothing is pending.</p>') + "</div>";
   },
   Team() {
     const admin = S.me.role === "admin";
@@ -154,15 +186,16 @@ const screens = {
       `<ul class="list">${S.users.map((u) => `<li class="line">${face(u.id)}<div class="grow"><b>${esc(u.name)}</b><p>${esc(u.email)}</p></div><span class="muted wideonly">${many(S.deals.filter((d) => isOpen(d) && d.owner_id === u.id).length, "open deal")}, ${many(S.tasks.filter((t) => !t.done && t.owner_id === u.id).length, "task")}</span><span class="chip">${u.active ? (u.role === "admin" ? "Admin" : "Member") : "Removed"}</span>${admin && u.id !== S.me.id ? act("member", u.id, "Edit", "btn small") : ""}</li>`).join("")}</ul>`;
   },
 };
+const GROUPS = [["Sales", ["Today", "Pipeline", "Clients"]], ["Delivery", ["Projects", "Tasks"]], ["Company", ["Reports", "Team"]]];
 function render() {
   if (!S) return;
   const v = view(), a = document.activeElement, keep = a?.dataset?.filter, pos = keep === "q" ? a.selectionStart : 0, left = $(".board")?.scrollLeft, t = today();
   const n = S.deals.filter((d) => isOpen(d) && d.owner_id === S.me.id && d.next_date <= t).length + S.tasks.filter((x) => !x.done && x.owner_id === S.me.id && x.due && x.due <= t).length;
   app.innerHTML = `<div class="shell"><nav aria-label="Main"><div class="brand"><img src="/icon.svg" alt=""><span>ForgeLayer</span></div>
     <button type="button" class="jump" data-act="search">${icon("search")}<span>Search</span><kbd>Ctrl K</kbd></button>
-    <div class="nav">${VIEWS.map((x) => `<button type="button" data-view="${x}" ${x === v ? 'aria-current="page"' : ""}>${icon(x)}<span>${x}</span>${x === "Today" && n ? `<b class="count" aria-label="${n} due">${n}</b>` : ""}</button>`).join("")}</div>
-    <div class="foot"><div class="me">${face(S.me.id)}<span>${esc(S.me.name)}</span></div><button type="button" class="iconbtn" data-act="theme" aria-label="Switch light or dark mode" title="Light or dark mode">${icon("sun")}</button></div></nav>
-    <main><div class="phonebar"><img src="/icon.svg" alt=""><b>ForgeLayer</b><button type="button" class="iconbtn" data-act="search" aria-label="Search">${icon("search")}</button><button type="button" class="iconbtn" data-act="theme" aria-label="Switch light or dark mode">${icon("sun")}</button></div>${screens[v]()}</main></div>`;
+    <div class="nav">${GROUPS.map(([g, l]) => `<p>${g}</p>${l.map((x) => `<button type="button" data-view="${x}" ${x === v ? 'aria-current="page"' : ""}>${icon(x)}<span>${x}</span>${x === "Today" && n ? `<b class="count" aria-label="${n} due">${n}</b>` : ""}</button>`).join("")}`).join("")}</div>
+    <div class="foot"><div class="me">${face(S.me.id)}<div><b>${esc(S.me.name)}</b><small>${S.me.role === "admin" ? "Admin" : "Member"}</small></div></div><button type="button" class="iconbtn" data-act="theme" aria-label="Switch light or dark mode" title="Light or dark mode">${icon("sun")}</button></div></nav>
+    <main>${demo ? `<div class="demo"><span><b>Sample data.</b> Nothing is saved<i class="wideonly">, and these clients and numbers are made up</i>.</span>${act("exitPreview", "", "Exit preview", "btn small")}</div>` : ""}<div class="phonebar"><img src="/icon.svg" alt=""><b>ForgeLayer</b><button type="button" class="iconbtn" data-act="search" aria-label="Search">${icon("search")}</button><button type="button" class="iconbtn" data-act="theme" aria-label="Switch light or dark mode">${icon("sun")}</button></div>${screens[v]()}</main></div>`;
   document.title = `${v} · ForgeLayer CRM`;
   if (left && $(".board")) $(".board").scrollLeft = left;
   if (keep) { const e = $(`[data-filter="${keep}"]`); e?.focus(); if (keep === "q") e?.setSelectionRange(pos, pos); }
@@ -190,6 +223,8 @@ const steps = (d) => `<ol class="steps">${S.stages.slice(0, 6).concat(d.stage ==
 
 const acts = {
   close: () => dlg.close(),
+  preview() { demo = true; who = ""; tab = "all"; q = ""; S = sampleState(S.me, S); render(); scrollTo(0, 0); },
+  async exitPreview() { demo = false; who = ""; await load(); },
   more() { shown += 100; render(); },
   theme() { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch { /* private mode */ } },
   search: () => openSearch(),
@@ -198,7 +233,8 @@ const acts = {
     const f = PROJECT_STEPS[name], list = f ? S.projects.filter((p) => mine(p) && f(p)) : S.deals.filter((d) => mine(d) && d.stage === name);
     show(f ? `Projects: ${name}` : `Deals: ${name}`, list.length ? `<ul class="list bare">${list.map((x) => `<li class="line">${face(x.owner_id)}<div class="grow"><button type="button" class="link" data-act="${f ? "project" : "deal"}" data-id="${x.id}">${esc(f ? x.name : cname(x.company_id))}</button><p>${esc(f ? cname(x.company_id) : x.title)}</p></div><b>${rupee(f ? x.amount : x.value)}</b></li>`).join("")}</ul>` : '<p class="muted">Nothing is at this step.</p>');
   },
-  intake(companyId) {
+  async intake(companyId) {
+    if (demo) { await acts.exitPreview(); companyId = null; }
     const c = companyId && by("companies", companyId);
     show(c ? `New deal for ${c.name}` : "New client", (c ? "" : "<h3>Company</h3>" + companyFields()) + `<h3>What they need</h3>` + field("Short title *", "title", "", 'required maxlength="160" placeholder="Example: Stock and billing software"', "wide") + area("Need", "need") + qualify() +
       `<h3>Follow-up</h3>` + select("Stage", "stage", S.stages.slice(0, 6), "Met") + select("Owner *", "owner_id", people(), S.me.id, null, "required") + nextFields() + area("Meeting notes", "note"), { label: c ? "Add deal" : "Add client", async run(f) {
@@ -271,7 +307,7 @@ const acts = {
     if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = "Click again to delete"; return; }
     await api(key, "DELETE", {}); await saved("Deleted");
   },
-  importer: () => importer(),
+  async importer() { if (demo) await acts.exitPreview(); importer(); },
   importBack: () => importStep(),
   importRun: () => importRun(),
 };
@@ -362,7 +398,7 @@ function openSearch() {
 }
 function find(text) {
   const t = text.trim().toLowerCase(), has = (...v) => v.join(" ").toLowerCase().includes(t);
-  const cmds = [["plus", "New client", "Create", () => acts.intake()], ["up", "Import clients from Excel", "Create", () => importer()], ["plus", "New task", "Create", () => acts.task()], ...VIEWS.map((v) => [v, `Go to ${v}`, "Screen", () => { location.hash = v.toLowerCase(); }]), ["sun", "Switch light or dark mode", "Setting", acts.theme]].filter((c) => has(c[1]));
+  const cmds = [["plus", "New client", "Create", () => acts.intake()], ["up", "Import clients from Excel", "Create", () => acts.importer()], ["plus", "New task", "Create", () => acts.task()], ...VIEWS.map((v) => [v, `Go to ${v}`, "Screen", () => { location.hash = v.toLowerCase(); }]), ["sun", "Switch light or dark mode", "Setting", acts.theme]].filter((c) => has(c[1]));
   hits = t ? [...S.companies.filter((c) => has(c.name, c.contact, c.phone, c.city)).slice(0, 6).map((c) => ["Clients", c.name, [c.contact, c.phone].filter(Boolean).join(" · ") || "Client", () => acts.company(c.id)]),
     ...S.deals.filter((d) => has(d.title, d.need)).slice(0, 5).map((d) => ["deal", d.title, cname(d.company_id), () => acts.deal(d.id)]), ...S.projects.filter((p) => has(p.name)).slice(0, 4).map((p) => ["Projects", p.name, cname(p.company_id), () => acts.project(p.id)]), ...S.tasks.filter((x) => !x.done && has(x.title)).slice(0, 4).map((x) => ["Tasks", x.title, uname(x.owner_id), () => acts.task(x.id)]), ...cmds] : cmds;
   at = 0; drawHits();
@@ -384,7 +420,7 @@ const guard = (p) => Promise.resolve(p).catch((e) => { const x = dlg.open && $("
 document.addEventListener("click", (e) => {
   const el = e.target, v = el.closest("[data-view]"), t = el.closest("[data-tab]"), s = el.closest("[data-sort]");
   if (v) { q = ""; shown = 50; if (view() === v.dataset.view) render(); location.hash = v.dataset.view.toLowerCase(); return; }
-  if (t) { const [k, x] = t.dataset.tab.split(":"); if (k === "client") { tab = x; shown = 50; } else taskTab = x; return render(); }
+  if (t) { const [k, x] = t.dataset.tab.split(":"); if (k === "client") { tab = x; shown = 50; } else if (k === "period") period = x; else taskTab = x; return render(); }
   if (s) { const k = s.dataset.sort; sort = { key: k, dir: sort.key === k ? -sort.dir : k === "value" || k === "recent" ? -1 : 1 }; return render(); }
   if (el === dlg && dlg.className === "side" && !$("form", dlg)) return dlg.close(); // click outside a panel closes it; forms stay
   const b = el.closest("[data-act]");
@@ -431,6 +467,8 @@ document.addEventListener("drop", (e) => {
   else if (c && dragging) { e.preventDefault(); guard(move(dragging, c.dataset.stage)); }
   else if (dlg.open) e.preventDefault();
 });
+let narrow = innerWidth < 820;
+addEventListener("resize", () => { if (narrow !== innerWidth < 820) { narrow = !narrow; if (!dlg.open && !cmd.open) render(); } });
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 setInterval(() => { if (S && !dlg.open && !cmd.open && !dragging && !document.hidden && document.activeElement?.tagName !== "SELECT") load().catch(() => {}); }, 20000);
 
