@@ -316,6 +316,26 @@ async function api(req, res, route, body) {
     if (note) logActivity(id, pick("Type", ACTIVITY.slice(0, -1))(body.note_type || "Meeting"), note, user);
     return { id, company_id };
   });
+  // Clients from an Excel file. One request is saved completely or not at all.
+  if (route === "import" && m === "POST") {
+    const rows = body.rows;
+    if (!Array.isArray(rows) || !rows.length || rows.length > 50) throw new Err(400, "Send between 1 and 50 rows at a time");
+    return tx(() => {
+      const seen = new Set(all("SELECT name FROM companies WHERE deleted=0").map((c) => c.name.toLowerCase()));
+      let added = 0, skipped = 0;
+      for (const r of rows) {
+        try {
+          const c = clean("companies", r?.company || {});
+          if (seen.has(c.name.toLowerCase())) { skipped++; continue; }
+          seen.add(c.name.toLowerCase());
+          const company_id = insert("companies", c, user);
+          if (r.deal) createDeal({ ...r.deal, company_id }, user);
+          added++;
+        } catch (e) { if (e.status) throw new Err(e.status, `Row ${Number(r?.line) || "?"}: ${e.message}`); throw e; }
+      }
+      return { added, skipped };
+    });
+  }
   const [table, id, action] = route.split("/");
   if (table === "users") {
     adminOnly(user);
@@ -377,11 +397,12 @@ function exportCsv() {
   return "\ufeff" + [head, ...rows.map((r) => head.map((h) => r[h]))].map((r) => r.map(cell).join(",")).join("\r\n");
 }
 
-const FILES = { "/": ["index.html", "text/html"], "/charts.js": ["charts.js", "text/javascript"], "/app.js": ["app.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/icon.svg": ["icon.svg", "image/svg+xml"] };
+const FILES = { "/": ["index.html", "text/html"], "/theme.js": ["theme.js", "text/javascript"], "/sheet.js": ["sheet.js", "text/javascript"], "/inter.woff2": ["inter.woff2", "font/woff2"], "/grotesk.woff2": ["grotesk.woff2", "font/woff2"],
+  "/client-template.xlsx": ["client-template.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], "/charts.js": ["charts.js", "text/javascript"], "/app.js": ["app.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/icon.svg": ["icon.svg", "image/svg+xml"] };
 async function readBody(req) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) throw new Err(415, "JSON expected");
   const chunks = []; let size = 0;
-  for await (const c of req) { if ((size += c.length) > 200_000) throw new Err(413, "Too much data"); chunks.push(c); }
+  for await (const c of req) { if ((size += c.length) > 1_000_000) throw new Err(413, "Too much data"); chunks.push(c); }
   let b;
   try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { throw new Err(400, "Invalid data"); }
   if (!b || typeof b !== "object" || Array.isArray(b)) throw new Err(400, "Invalid data");
@@ -408,19 +429,18 @@ const server = http.createServer(async (req, res) => {
         if (!u) throw new Err(401, "Please log in");
         adminOnly(u);
         const tmp = path.join(cloud ? os.tmpdir() : DATA_DIR, `download-${crypto.randomUUID()}.db`);
-        try {
-          await locked(() => db.prepare("VACUUM INTO ?").run(tmp));
-          const file = fs.readFileSync(tmp);
-          res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="crm-backup.db"' });
-          return res.end(file);
-        } finally { fs.rmSync(tmp, { force: true }); }
+        let file;
+        try { await locked(() => db.prepare("VACUUM INTO ?").run(tmp)); file = fs.readFileSync(tmp); }
+        finally { fs.rmSync(tmp, { force: true }); } // gone before the reply is sent
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="crm-backup.db"' });
+        return res.end(file);
       }
       return send(200, await api(req, res, p.slice(5), write ? await readBody(req) : {}));
     }
     const f = Object.hasOwn(FILES, p) && FILES[p];
     if (p === "/healthz") { one("SELECT 1"); return send(200, { ok: true }); }
     if (!f || req.method !== "GET") throw new Err(404, "Not found");
-    res.writeHead(200, { "Content-Type": f[1] + "; charset=utf-8" });
+    res.writeHead(200, { "Content-Type": f[1] + (/^text/.test(f[1]) ? "; charset=utf-8" : ""), ...(/^font/.test(f[1]) ? { "Cache-Control": "public, max-age=31536000" } : {}) });
     res.end(fs.readFileSync(path.join(ROOT, "public", f[0])));
   } catch (e) {
     if (!e.status) console.error(e);

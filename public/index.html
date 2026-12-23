@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ForgeLayer Team CRM</title>
+<title>ForgeLayer CRM</title>
 <link rel="icon" href="/icon.svg">
+<link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><div class="boot"><img src="/icon.svg" alt=""><p>Opening the CRM…</p></div></div>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<dialog id="cmd" aria-label="Search"></dialog>
 <div id="tip" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="/app.js"></script>

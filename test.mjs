@@ -93,6 +93,16 @@ test("backup download is for admins only", async () => {
   assert.ok(r.body.startsWith("SQLite format 3"));
   assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith("download-")));
 });
+test("import: saves all rows or none, skips duplicates", async () => {
+  const before = (await state()).companies.length, d = { title: "ERP", stage: "Met", owner_id: 1, next_action: "Call", next_date: "2026-12-30" };
+  const bad = await admin("import", "POST", { rows: [{ line: 2, company: { name: "Imp 1" } }, { line: 3, company: { name: "Imp 2" }, deal: { ...d, next_date: "" } }] });
+  assert.equal(bad.status, 400); assert.match(bad.body.error, /^Row 3: /);
+  assert.equal((await state()).companies.length, before);
+  const ok = await admin("import", "POST", { rows: [{ line: 2, company: { name: "Imp 1" } }, { line: 3, company: { name: "imp 1" } }, { line: 4, company: { name: "Imp 2" }, deal: d }] });
+  assert.deepEqual(ok.body, { added: 2, skipped: 1 });
+  assert.equal((await anon("import", "POST", { rows: [{ company: { name: "x" } }] })).status, 401);
+  assert.equal((await admin("import", "POST", { rows: Array(51).fill({ company: { name: "x" } }) })).status, 400);
+});
 test("login is throttled", async () => {
   const c = client(); let last;
   for (let i = 0; i < 11; i++) last = await c("login", "POST", { email: "q@x.in", password: "nope" });
@@ -112,10 +122,10 @@ test("online mode: first account needs the setup code, cookie is Secure", async 
 });
 test("data survives a restart and the backup opens", async () => {
   await stop(); await start();
-  assert.equal((await state()).companies.length, 1);
+  assert.equal((await state()).companies.length, 3);
   const f = path.join(dir, "backups", fs.readdirSync(path.join(dir, "backups")).find((x) => x.endsWith(".db")));
   const b = new DatabaseSync(f, { readOnly: true });
-  assert.equal(b.prepare("SELECT count(*) n FROM companies").get().n, 1);
+  assert.equal(b.prepare("SELECT count(*) n FROM companies").get().n, 3);
   assert.equal(b.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   b.close();
 });

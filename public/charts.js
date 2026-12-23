@@ -1,6 +1,6 @@
 // Charts and the flowchart, drawn as plain SVG. Text passed in must be escaped by the helpers below.
 export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"], GREY = "#97a3ae", BAR = "#6b9a12", BAR2 = "#257de0";
+const COLORS = [0, 1, 2, 3, 4, 5].map((i) => `var(--c${i})`), GREY = "var(--c-grey)", BAR = "var(--bar)", BAR2 = "var(--c0)";
 const tip = (t) => `data-tip="${esc(t)}" tabindex="0" role="img" aria-label="${esc(t)}"`;
 const swatch = (c) => `<svg class="sw" width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="3" fill="${c}"/></svg>`;
 const table = (h, rows) => `<details class="astable"><summary>View as table</summary><table><thead><tr>${h.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
@@ -19,7 +19,7 @@ export function pie(names, values, unit, emptyText) {
   const slices = list.map((p) => {
     const b = a + (p.v / total) * Math.PI * 2, big = b - a > Math.PI ? 1 : 0, t = tip(`${p.n}: ${p.v} (${pct(p.v)})`);
     const s = list.length === 1 ? `<circle class="mark" cx="100" cy="100" r="74" fill="none" stroke="${p.c}" stroke-width="40" ${t}/>`
-      : `<path class="mark" d="M${pt(94, a)}A94 94 0 ${big} 1 ${pt(94, b)}L${pt(54, b)}A54 54 0 ${big} 0 ${pt(54, a)}Z" fill="${p.c}" stroke="#fff" stroke-width="2" ${t}/>`;
+      : `<path class="mark" d="M${pt(94, a)}A94 94 0 ${big} 1 ${pt(94, b)}L${pt(54, b)}A54 54 0 ${big} 0 ${pt(54, a)}Z" fill="${p.c}" stroke="var(--surface)" stroke-width="2" ${t}/>`;
     a = b; return s;
   }).join("");
   return `<div class="pie"><svg viewBox="0 0 200 200">${slices}<text x="100" y="102" class="big" text-anchor="middle">${total}</text><text x="100" y="122" text-anchor="middle">${esc(unit)}</text></svg><ul>${list.map((p) => `<li>${swatch(p.c)}<span>${esc(p.n)}</span><b>${p.v}</b><span class="muted">${pct(p.v)}</span></li>`).join("")}</ul></div>`;
@@ -49,7 +49,7 @@ export function columns(rows, unit) {
 // rows: [id, name, received, amount]
 export function meters(rows, money, emptyText) {
   if (!rows.length) return none(emptyText);
-  return rows.map(([id, n, r, a]) => { const w = Math.min(100, (r / a) * 100); return `<div class="meter"><div><button type="button" class="link" data-act="project" data-id="${id}">${esc(n)}</button><span class="muted">${esc(money(r))} of ${esc(money(a))}</span></div><svg viewBox="0 0 100 3" preserveAspectRatio="none" ${tip(`${n}: ${Math.round(w)}% received, ${money(Math.max(0, a - r))} to collect`)}><rect width="100" height="3" fill="#e4edcf"/><rect width="${w}" height="3" fill="${BAR}"/></svg></div>`; }).join("");
+  return rows.map(([id, n, r, a]) => { const w = Math.min(100, (r / a) * 100); return `<div class="meter"><div><button type="button" class="link" data-act="project" data-id="${id}">${esc(n)}</button><span class="muted">${esc(money(r))} of ${esc(money(a))}</span></div><svg viewBox="0 0 100 3" preserveAspectRatio="none" ${tip(`${n}: ${Math.round(w)}% received, ${money(Math.max(0, a - r))} to collect`)}><rect width="100" height="3" fill="var(--track)"/><rect width="${w}" height="3" fill="${BAR}"/></svg></div>`; }).join("");
 }
 
 // The team's work from first contact to finished project, with live numbers. c: counts by step name.

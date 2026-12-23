@@ -16,6 +16,7 @@ If Windows Firewall asks, allow **Private networks** only. Use the CRM on your o
 | When | Do this |
 |---|---|
 | You met a company | **New client**: contact, need, next action and date |
+| You have a client list in Excel | **Clients > Import**: choose the file, match the columns, check, import |
 | Every morning | Open **Today** and clear what is due |
 | After a call or meeting | **Log update**: what happened, stage, next action |
 | Client says yes | Move the deal to **Won**. A project is created automatically |
@@ -29,6 +30,12 @@ Stages: New, Met, Qualified, Demo, Proposal, Negotiation, Won, Lost.
 Admins can manage members and delete clients, deals and projects. Everyone can do everything else.
 
 **Reports** shows the work flowchart, pie charts, deal value by stage, new deals per month, team workload and project payments. Click any flowchart box to see its list.
+
+Press **Ctrl K** anywhere to search or jump. The sun icon switches light and dark mode.
+
+## Import from Excel
+
+Works with `.xlsx` and `.csv`, up to 5,000 rows. Any column names are fine: common ones are matched automatically and you can change them. Clients that are already in the CRM (same name or phone) are skipped, and rows with a problem are listed with the reason. Dates are read as day/month/year. Amounts such as `1.5 lakh` or `50k` work. There is a ready template on the first import screen.
 
 ## Data and backups
 
